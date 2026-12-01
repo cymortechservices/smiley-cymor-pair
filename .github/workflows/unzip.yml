@@ -1,66 +1,63 @@
-name: Extract uploaded zip to repo root
+name: Extract uploaded zip
 
-# Drop a .zip anywhere in this repo's root and push — this flattens the
-# "smiley-cymor-pair" project folder straight into the repo root (so
-# server.js, package.json, public/ etc. end up at the real top level,
-# which Render/Heroku need) and deletes the zip.
-# You can also run it manually from the Actions tab.
+# Upload a .zip to the repo root and push. This workflow unpacks it into the
+# repo root, deletes the zip, and commits the result.
+#  • If the zip has ONE top-level folder (e.g. smiley-cymor-md/), the folder is
+#    flattened so package.json / index.js end up at the repo root.
+#  • You can also run it manually from the Actions tab.
 
 on:
   push:
     paths:
-      - "**/*.zip"
+      - "*.zip"
   workflow_dispatch: {}
 
 permissions:
   contents: write
 
+concurrency:
+  group: extract-zip
+  cancel-in-progress: false
+
 jobs:
   extract:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
+      - name: Checkout
+        uses: actions/checkout@v4
 
-      - name: Extract and flatten the pair-site folder into the repo root
+      - name: Extract every zip at the repo root
         run: |
-          set -e
+          set -euo pipefail
           shopt -s nullglob
           zips=(./*.zip)
           if [ ${#zips[@]} -eq 0 ]; then
-            echo "No .zip file found at the repo root — nothing to extract."
+            echo "No .zip file at the repo root - nothing to do."
             exit 0
           fi
-
-          PROJECT_DIR="smiley-cymor-pair"
-
           for z in "${zips[@]}"; do
             echo "Extracting $z ..."
             tmp="$(mktemp -d)"
             unzip -q -o "$z" -d "$tmp"
-            rm -f "$z"
-            shopt -s dotglob
-
-            if [ -d "$tmp/$PROJECT_DIR" ]; then
-              echo "Flattening $PROJECT_DIR/ into the repo root"
-              cp -rn "$tmp/$PROJECT_DIR"/. .
-              rm -rf "$tmp/$PROJECT_DIR"
+            rm -rf "$tmp/__MACOSX"
+            # flatten a single wrapper folder
+            entries=("$tmp"/* "$tmp"/.[!.]*)
+            real=()
+            for e in "${entries[@]}"; do [ -e "$e" ] && real+=("$e"); done
+            if [ ${#real[@]} -eq 1 ] && [ -d "${real[0]}" ]; then
+              src="${real[0]}"
             else
-              entries=("$tmp"/*)
-              if [ ${#entries[@]} -eq 1 ] && [ -d "${entries[0]}" ]; then
-                echo "Flattening the single top-level folder ${entries[0]##*/} into the repo root"
-                cp -rn "${entries[0]}"/. .
-                rm -rf "${entries[0]}"
-              fi
+              src="$tmp"
             fi
-
-            if [ -n "$(ls -A "$tmp" 2>/dev/null)" ]; then
-              cp -rn "$tmp"/. .
-            fi
-            shopt -u dotglob
-            rm -rf "$tmp"
+            cp -a "$src"/. .
+            rm -rf "$tmp" "$z"
           done
+
+      - name: Replace __REPO__ placeholders (if any)
+        run: |
+          grep -rl "__REPO__" --include="*.md" --include="*.json" --include="*.html" . 2>/dev/null \
+            | grep -v "^./.git/" \
+            | xargs -r sed -i "s#__REPO__#${{ github.repository }}#g"
 
       - name: Commit the extracted files
         run: |
@@ -68,8 +65,8 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
           if git diff --cached --quiet; then
-            echo "Nothing changed, skipping commit."
+            echo "Nothing changed."
           else
-            git commit -m "chore: extract bundled pair-site zip (flattened)"
+            git commit -m "chore: extract uploaded zip"
             git push
           fi
