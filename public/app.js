@@ -42,8 +42,8 @@ function frame(t) {
       for (let i = 0; i < drops.length; i++) {
         const x = i * fs, y = drops[i] * fs;
         const ch = GLYPHS[(Math.random() * GLYPHS.length) | 0];
-        cx.fillStyle = 'rgba(57,255,136,.55)'; cx.fillText(ch, x, y - fs);
-        cx.fillStyle = '#d9ffe9'; cx.fillText(GLYPHS[(Math.random() * GLYPHS.length) | 0], x, y);
+        cx.fillStyle = 'rgba(255,40,40,.85)'; cx.fillText(ch, x, y - fs);
+        cx.fillStyle = '#ffd6d6'; cx.fillText(GLYPHS[(Math.random() * GLYPHS.length) | 0], x, y);
         if (y > H && Math.random() > .975) drops[i] = -Math.random() * 20;
         drops[i]++;
       }
@@ -70,14 +70,14 @@ function frame(t) {
 }
 resize(); addEventListener('resize', resize); requestAnimationFrame(frame);
 
-/* ═══════════════ INTRO — hacking terminal on a CRT TV ═══════════════ */
+/* ═══════════════ INTRO ═══════════════ */
 const LINES = [
   ['dim',  'root@cymor:~# ./smiley-cymor-md --boot'],
-  ['ok',   '[  OK  ] loading kernel modules ...... done'],
-  ['ok',   '[  OK  ] spawning pair-engine v2.0 ... done'],
+  ['ok',   '[  OK  ] loading kernel modules ........ done'],
+  ['ok',   '[  OK  ] spawning pair-engine v1.0 ..... done'],
+  ['ok',   '[  OK  ] opening encrypted WhatsApp tunnel'],
   ['warn', '[ WARN ] firewall detected ... bypassing'],
-  ['bad',  '[ !!!! ] brute-forcing handshake 0x7F3A'],
-  ['ok',   '[  OK  ] multi-device tunnel encrypted'],
+  ['ok',   '[  OK  ] multi-device handshake complete'],
   ['hot',  '> ALL SYSTEMS ONLINE'],
 ];
 
@@ -92,41 +92,36 @@ async function typeTerminal() {
     for (const ch of text) {
       if (skipped) return;
       line.textContent += ch;
-      await sleep(ch === '.' ? 4 : 9 + Math.random() * 10);
+      await sleep(ch === '.' ? 6 : 13 + Math.random() * 14);
     }
     term.insertBefore(document.createTextNode('\n'), cur);
-    await sleep(70 + Math.random() * 90);
+    await sleep(120 + Math.random() * 120);
   }
 }
 
 function buildWordmark() {
   const wm = $('#wordmark'); wm.textContent = '';
-  let i = 0;
-  for (const word of ['SMILEY', 'CYMOR', 'MD']) {
-    const row = document.createElement('div'); row.className = 'wd';
-    for (const ch of word) {
-      const s = document.createElement('span'); s.style.setProperty('--i', i++); s.textContent = ch; row.appendChild(s);
-    }
-    wm.appendChild(row);
-  }
+  [...'SMILEY CYMOR MD'].forEach((ch, i) => {
+    const s = document.createElement('span');
+    s.style.setProperty('--i', i);
+    if (ch === ' ') s.className = 'sp'; else s.textContent = ch;
+    s.setAttribute('aria-hidden', 'true');
+    wm.appendChild(s);
+  });
 }
 
 async function typeMotto() {
   const el = $('#motto'); el.textContent = '';
-  const t = 'No one does it better than me';
-  for (const ch of t) {
-    if (skipped) { el.textContent = t; return; }
-    el.textContent += ch; await sleep(30);
+  for (const ch of 'No one does it better than me') {
+    if (skipped) { el.textContent = 'No one does it better than me'; return; }
+    el.textContent += ch; await sleep(38);
   }
 }
 
 let introDone = false;
 function endIntro() {
   if (introDone) return; introDone = true;
-  $('#enter').classList.remove('show');
-  const tv = $('#tv');
-  if (!reduce) tv.classList.add('off');
-  setTimeout(() => $('#flash').classList.add('go'), reduce ? 0 : 520);
+  const fl = $('#flash'); fl.classList.add('go');
   setTimeout(() => {
     mode = 'net'; cx.fillStyle = '#04070f'; cx.fillRect(0, 0, W, H);
     $('#intro').classList.add('out');
@@ -134,47 +129,58 @@ function endIntro() {
     $('#site').hidden = false;
     scrollTo(0, 0);
     if (matchMedia('(pointer:fine)').matches) setTimeout(() => $('#num').focus({ preventScroll: true }), 900);
-  }, reduce ? 0 : 800);
-  setTimeout(() => $('#intro').remove(), 2000);
+  }, reduce ? 0 : 260);
+  setTimeout(() => $('#intro').remove(), 1400);
 }
 
 async function runIntro() {
-  const tv = $('#tv');
   if (reduce) {
-    tv.classList.add('in', 'on'); $('#termBox').classList.add('hide');
-    buildWordmark(); $('#wordmark').classList.add('show'); $('#stageRow').classList.add('moved');
+    $('#termBox').classList.add('hide');
+    $('#brandLayer').classList.add('show');
+    $('#lockup').classList.add('split');
+    buildWordmark(); $('#wordmark').classList.add('show');
     $('#motto').textContent = 'No one does it better than me';
-    await sleep(1400); return endIntro();
+    $('#enter').classList.add('show');
+    return;
   }
-  await sleep(250);
-  tv.classList.add('in');                       // TV fades up
-  await sleep(450);
-  tv.classList.add('on');                       // CRT power-on (line → full screen)
-  await sleep(950);
-  await typeTerminal();                         // 1) hacking intro on the screen
-  if (skipped) return;
-  await sleep(250);
 
-  rainSpeed = 3.2;                              // glitchy ACCESS GRANTED
+  // 1. the TV switches on, screen warms up
+  $('#tv').classList.add('boot');
+  await sleep(650);
+
+  // 2. hacking text types out, like an old CRT terminal
+  await typeTerminal();
+  if (skipped) return;
+  await sleep(350);
+
+  // 3. "ACCESS GRANTED" glitches across the screen
+  rainSpeed = 3.2;
+  $('#termBox').classList.add('hide');
   $('#access').classList.add('on');
   document.body.classList.add('shake');
-  await sleep(950);
+  await sleep(1000);
   document.body.classList.remove('shake');
   $('#access').classList.remove('on');
-  $('#termBox').classList.add('hide');
+  if (skipped) return;
   rainSpeed = 1;
+
+  // 4. "SMILEY CYMOR MD" appears centred on the screen
+  $('#brandLayer').classList.add('show');
+  buildWordmark(); $('#wordmark').classList.add('show');
+  await sleep(1300);
   if (skipped) return;
 
-  await sleep(350);
-  buildWordmark(); $('#wordmark').classList.add('show');   // 2) SMILEY CYMOR MD on the screen
-  await sleep(1900);
-  typeMotto();
-  await sleep(550);
-  $('#stageRow').classList.add('moved');        // 3) wordmark slides aside, logo appears
-  await sleep(2300);
-  $('#enter').classList.add('show');
+  // 5. the name slides aside and the logo fades in next to it
+  $('#lockup').classList.add('split');
   await sleep(1100);
-  endIntro();                                   // 4) TV shuts off, site opens
+  if (skipped) return;
+
+  // 6. the motto types out, then the TV hands off to the pair page
+  await typeMotto();
+  await sleep(300);
+  $('#enter').classList.add('show');
+  await sleep(4200);
+  endIntro();
 }
 
 $('#skip').addEventListener('click', () => { skipped = true; endIntro(); });
@@ -223,7 +229,7 @@ async function api(path, opts) {
 let CFG = { channel: 'https://whatsapp.com/channel/0029VbBq8Y1HQbS0YTkiYk0E', ownerNumber: '254113821327', owner: 'Legendary Smiley Cymor', repo: null };
 api('/api/config').then(c => { CFG = { ...CFG, ...c }; applyConfig(); buildPlatforms(); }).catch(() => { applyConfig(); buildPlatforms(); });
 function applyConfig() {
-  for (const id of ['navChannel', 'chanLink']) { const a = $('#' + id); a.href = CFG.channel; }
+  for (const id of ['navChannel', 'chanLink', 'followNote']) { const a = $('#' + id); if (a) a.href = CFG.channel; }
   const o = $('#ownerLink'); o.href = 'https://wa.me/' + CFG.ownerNumber; o.textContent = CFG.owner;
 }
 
@@ -306,7 +312,10 @@ function startPolling() {
     try {
       const st = await api('/api/status/' + S.id);
       S.fails = 0;
-      if (st.state === 'code') setStatus('Waiting for you to enter the code…', false);
+      if (st.state === 'code') {
+        if (st.code && st.code.replace('-', '') !== S.code) { renderCode(st.code); S.code = st.code.replace('-', ''); setStatus('Connection reset — use this NEW code ⬆️', false); }
+        else setStatus('Waiting for you to enter the code…', false);
+      }
       else if (st.state === 'linked') { setStatus('Linked! Creating your session ID…', true); $$('#stepper li').forEach(li => { const n = +li.dataset.step; li.classList.toggle('done', n < 4); li.classList.toggle('on', n === 4); }); }
       else if (st.state === 'done') { stopTimers(); success(st); }
       else if (['failed', 'expired', 'gone'].includes(st.state)) { stopTimers(); fail(st.message); }

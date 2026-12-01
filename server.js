@@ -79,6 +79,28 @@ function makeSessionId(credsJson) {
   return 'cymor~' + zlib.gzipSync(Buffer.from(credsJson, 'utf8'), { level: 9 }).toString('base64');
 }
 
+// Current WhatsApp Web version straight from WhatsApp (used if Baileys' own lookup fails).
+// An out-of-date version is a classic cause of "couldn't link device" on the phone.
+async function webVersion() {
+  try {
+    const r = await fetch('https://web.whatsapp.com/sw.js', { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124 Safari/537.36' }, signal: AbortSignal.timeout(8000) });
+    const m = (await r.text()).match(/client_revision\\?":\s*(\d+)/);
+    if (m) return [2, 3000, Number(m[1])];
+  } catch {}
+  return null;
+}
+
+// Wait until the socket has really finished its handshake with WhatsApp (it emits `qr`),
+// otherwise the pairing code is created too early and the phone says "couldn't link device".
+function waitReady(sock, ms = 8000) {
+  return new Promise(resolve => {
+    const t = setTimeout(done, ms);
+    function done() { clearTimeout(t); try { sock.ev.off('connection.update', on); } catch {} resolve(); }
+    function on(u) { if (u.qr) done(); }
+    sock.ev.on('connection.update', on);
+  });
+}
+
 // ─── Pairing job ─────────────────────────────────────────────────────────────
 function cleanupFiles(job) {
   if (job.dir) { try { fs.rmSync(job.dir, { recursive: true, force: true }); } catch {} job.dir = null; }
@@ -144,6 +166,8 @@ async function runJob(job) {
   const { state, saveCreds } = await useMultiFileAuthState(dir);
   let version;
   try { ({ version } = await fetchLatestBaileysVersion()); } catch {}
+  if (!version) version = await webVersion();          // GitHub blocked? ask WhatsApp Web directly
+  log(`job ${job.id.slice(0, 6)} WA version ${version ? version.join('.') : 'library default'}`);
 
   let codeRequested = false;
   let restarts = 0;
@@ -190,26 +214,31 @@ async function runJob(job) {
 
       if (connection === 'close') {
         const code = lastDisconnect && lastDisconnect.error && lastDisconnect.error.output && lastDisconnect.error.output.statusCode;
-        if (code === DisconnectReason.loggedOut) return finish(job, 'failed', 'WhatsApp rejected the link. Please try again.');
+        log(`job ${job.id.slice(0, 6)} socket closed: status ${code} — ${lastDisconnect && lastDisconnect.error && lastDisconnect.error.message}`);
+        if (code === DisconnectReason.loggedOut) return finish(job, 'failed', 'WhatsApp rejected the link (status ' + code + '). Please try again.');
         // After the code is entered WhatsApp always asks for a restart (515): reopen with the same auth state.
         if (restarts < 6) {
           restarts++;
           closeSock(job);
+          // Dropped BEFORE the user linked? The old code belonged to the dead socket and no longer works,
+          // so request a brand-new one on the new socket (the page picks it up from /api/status).
+          if (!state.creds.registered) { codeRequested = false; job.state = 'starting'; job.message = 'Reconnecting — a fresh code is on the way…'; }
           await delay(800);
           return open().catch(e => finish(job, 'failed', 'Connection error: ' + (e && e.message)));
         }
-        finish(job, 'failed', 'Connection to WhatsApp was lost. Please try again.');
+        finish(job, 'failed', 'Connection to WhatsApp was lost (status ' + code + '). Please try again.');
       }
     });
 
     if (!codeRequested && !sock.authState.creds.registered) {
       codeRequested = true;
-      await delay(1800);
+      await waitReady(sock);
+      await delay(600);
       const raw = await sock.requestPairingCode(job.number);
       job.code = String(raw).match(/.{1,4}/g).join('-');
       job.state = 'code';
       job.message = 'Enter the code in WhatsApp → Linked devices.';
-      job.resolveCode(job.code);
+      job.resolveCode(job.code);          // no-op after the first time
     }
   };
 
@@ -288,6 +317,7 @@ function readJson(req, limit = 2048) {
 function normalizeNumber(input) {
   const n = String(input || '').replace(/[^0-9]/g, '');
   if (n.length < 8 || n.length > 15) return { error: 'Enter your full WhatsApp number with country code, digits only (8–15 digits).' };
+  if (/^2540\d{9}$/.test(n)) return { number: '254' + n.slice(4) };   // 254 + leading 0 typo (2540712…)
   if (n.startsWith('0')) return { error: 'Remove the leading 0 and start with your country code (e.g. 254113821327).' };
   return { number: n };
 }
@@ -301,6 +331,10 @@ async function startPairing(req, res, rawNumber, legacy) {
   }
   if (activeCount() >= MAX_ACTIVE) return sendJson(res, 503, { error: 'The pair server is busy right now. Please try again in a minute.' });
 
+  // a new request for the same number cancels the older attempt, otherwise the user may type a stale code
+  for (const j of jobs.values()) {
+    if (j.number === number && !j.finished) finish(j, 'expired', 'Replaced by a newer code. Use the latest one.');
+  }
   const job = createJob(number);
   try {
     const code = await Promise.race([
@@ -343,6 +377,7 @@ const server = http.createServer(async (req, res) => {
       if (!job) return sendJson(res, 404, { state: 'gone', message: 'This attempt no longer exists. Generate a new code.' });
       const left = Math.max(0, Math.round((job.createdAt + LINK_TIMEOUT_MS - Date.now()) / 1000));
       const out = { state: job.state, message: job.message, expiresIn: left };
+      if (job.state === 'code' && job.code) out.code = job.code;
       if (job.state === 'done') { out.sessionId = job.sessionId; out.sent = job.sent; }
       return sendJson(res, 200, out);
     }
