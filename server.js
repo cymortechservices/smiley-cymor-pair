@@ -164,10 +164,16 @@ async function runJob(job) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cymor-pair-'));
   job.dir = dir;
   const { state, saveCreds } = await useMultiFileAuthState(dir);
-  let version;
-  try { ({ version } = await fetchLatestBaileysVersion()); } catch {}
-  if (!version) version = await webVersion();          // GitHub blocked? ask WhatsApp Web directly
-  log(`job ${job.id.slice(0, 6)} WA version ${version ? version.join('.') : 'library default'}`);
+  // Candidate WhatsApp versions, NEWEST first. The "latest" Baileys publishes on GitHub can be OLDER than the
+  // one bundled in the library, and WhatsApp answers an outdated client with 405 "Connection Failure".
+  const cands = [];
+  const addV = v => { if (Array.isArray(v) && v.length === 3 && v.every(Number.isFinite)) cands.push(v); };
+  addV(baileys.DEFAULT_CONNECTION_CONFIG && baileys.DEFAULT_CONNECTION_CONFIG.version);
+  try { addV((await fetchLatestBaileysVersion()).version); } catch {}
+  addV(await webVersion());
+  const versions = [...new Map(cands.map(v => [v.join('.'), v])).values()].sort((a, b) => b[2] - a[2]);
+  let vi = 0;
+  log(`job ${job.id.slice(0, 6)} WA versions: ${versions.map(v => v.join('.')).join(' | ') || 'library default'}`);
 
   let codeRequested = false;
   let restarts = 0;
@@ -175,7 +181,7 @@ async function runJob(job) {
   const open = async () => {
     if (job.finished) return;
     const sock = makeWASocket({
-      ...(version ? { version } : {}),
+      ...(versions[vi] ? { version: versions[vi] } : {}),
       auth: state,
       logger,
       printQRInTerminal: false,
@@ -215,6 +221,15 @@ async function runJob(job) {
       if (connection === 'close') {
         const code = lastDisconnect && lastDisconnect.error && lastDisconnect.error.output && lastDisconnect.error.output.statusCode;
         log(`job ${job.id.slice(0, 6)} socket closed: status ${code} — ${lastDisconnect && lastDisconnect.error && lastDisconnect.error.message}`);
+        // 405 = WhatsApp refused this client version: retry with the next version before giving up
+        if (code === 405 && vi + 1 < versions.length) {
+          vi++;
+          codeRequested = false;
+          log(`job ${job.id.slice(0, 6)} retrying with version ${versions[vi].join('.')}`);
+          closeSock(job);
+          await delay(500);
+          return open().catch(e => finish(job, 'failed', 'Connection error: ' + (e && e.message)));
+        }
         if (code === DisconnectReason.loggedOut) return finish(job, 'failed', 'WhatsApp rejected the link (status ' + code + '). Please try again.');
         // After the code is entered WhatsApp always asks for a restart (515): reopen with the same auth state.
         if (restarts < 6) {
@@ -234,7 +249,10 @@ async function runJob(job) {
       codeRequested = true;
       await waitReady(sock);
       await delay(600);
-      const raw = await sock.requestPairingCode(job.number);
+      if (job.finished || job.sock !== sock) return;     // this socket was replaced (version retry / reconnect)
+      let raw;
+      try { raw = await sock.requestPairingCode(job.number); }
+      catch (e) { if (job.finished || job.sock !== sock) return; throw e; }
       job.code = String(raw).match(/.{1,4}/g).join('-');
       job.state = 'code';
       job.message = 'Enter the code in WhatsApp → Linked devices.';
