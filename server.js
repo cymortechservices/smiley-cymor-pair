@@ -79,12 +79,15 @@ function makeSessionId(credsJson) {
   return 'cymor~' + zlib.gzipSync(Buffer.from(credsJson, 'utf8'), { level: 9 }).toString('base64');
 }
 
+// Newest version known to be accepted by WhatsApp when this build was made (raise it if WhatsApp starts refusing again)
+const MIN_WA_VERSION = [2, 3000, 1054660005];
+
 // Current WhatsApp Web version straight from WhatsApp (used if Baileys' own lookup fails).
 // An out-of-date version is a classic cause of "couldn't link device" on the phone.
 async function webVersion() {
   try {
     const r = await fetch('https://web.whatsapp.com/sw.js', { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124 Safari/537.36' }, signal: AbortSignal.timeout(8000) });
-    const m = (await r.text()).match(/client_revision\\?":\s*(\d+)/);
+    const m = (await r.text()).match(/client_revision\W{1,6}(\d{6,})/);
     if (m) return [2, 3000, Number(m[1])];
   } catch {}
   return null;
@@ -168,6 +171,7 @@ async function runJob(job) {
   // one bundled in the library, and WhatsApp answers an outdated client with 405 "Connection Failure".
   const cands = [];
   const addV = v => { if (Array.isArray(v) && v.length === 3 && v.every(Number.isFinite)) cands.push(v); };
+  addV(MIN_WA_VERSION);                                  // known-good floor (an old installed library may bundle a refused version)
   addV(baileys.DEFAULT_CONNECTION_CONFIG && baileys.DEFAULT_CONNECTION_CONFIG.version);
   try { addV((await fetchLatestBaileysVersion()).version); } catch {}
   addV(await webVersion());
